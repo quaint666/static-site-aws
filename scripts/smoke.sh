@@ -30,5 +30,6 @@ check "config names this environment's API" config_points_here
 check "page files are from build $build" files_are_this_build
 check "a missing page answers 404" missing_page_is_404
 check "counter counts and runs build $build" counter_counts_and_is_this_build
+check "a browser shows the count" "$(dirname "$0")/page.sh" "$site" "$build"
 echo "site: $site"
 exit "$failed"
