@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Deploy a stored package:  scripts/deploy.sh staging|production <commit>
+# Deploy a stored package:  scripts/deploy.sh staging|production <commit> [--emergency]
+# The counter goes first, through CodeDeploy, with the page still on the old release; the page follows.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 source scripts/lib.sh
 
-env=${1:?usage: deploy.sh staging|production <commit>}
-build=${2:?usage: deploy.sh staging|production <commit>}
+env=${1:?usage: deploy.sh staging|production <commit> [--emergency]}
+build=${2:?usage: deploy.sh staging|production <commit> [--emergency]}
+emergency=${3:-}
 tf_setup "$env" "$build"
 account=$(aws sts get-caller-identity --query Account --output text)
 work=$(mktemp -d)
@@ -31,13 +33,29 @@ if aws s3api head-bucket --bucket "$bucket" >/dev/null 2>&1; then
   uploaded=true
 fi
 
-terraform -chdir=app plan -input=false -out="$work/plan"
-if [[ -t 0 ]]; then
-  read -r -p "Apply the plan above to $env? [y/N] " answer
-  [[ $answer == y ]] || { echo "stopped, the live site is unchanged"; exit 1; }
-fi
-terraform -chdir=app apply -input=false "$work/plan"
+apply_app() {
+  terraform -chdir=app plan -input=false -out="$work/plan"
+  if [[ -t 0 ]]; then
+    read -r -p "Apply the plan above to $env? [y/N] " answer
+    [[ $answer == y ]] || { echo "stopped here"; exit 1; }
+  fi
+  terraform -chdir=app apply -input=false "$work/plan"
+}
+
+# 1. Publish the new counter; nothing is sent to it yet, and the page stays.
+page=$(live_page "$build")
+export TF_VAR_page_build_id=$page
+apply_app
 [[ $uploaded == true ]] || upload
+
+# 2. Shift the counter. A rollback stops the script here, with the old page still served.
+API_URL=$api_url scripts/shift.sh "$env" "$(terraform -chdir=app output -raw counter_version)" ${emergency:+"$emergency"}
+
+# 3. Switch the page.
+if [[ $page != "$build" ]]; then
+  export TF_VAR_page_build_id=$build
+  apply_app
+fi
 
 distribution=$(terraform -chdir=app output -raw distribution_id)
 site_url=$(terraform -chdir=app output -raw site_url)
