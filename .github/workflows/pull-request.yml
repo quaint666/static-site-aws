@@ -37,6 +37,9 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet -r integration/requirements.txt
           "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s integration -v
 
+      - name: The page in a browser
+        run: integration/page.sh
+
       # A fork gets no login token, so it gets the tests only.
       - name: Read the shared settings
         if: github.event.pull_request.head.repo.full_name == github.repository
