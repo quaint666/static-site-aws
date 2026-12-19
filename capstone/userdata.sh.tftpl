@@ -1,0 +1,24 @@
+#!/bin/bash
+# First boot: put the stats server in place and keep it running.
+set -euo pipefail
+mkdir -p /opt/stats
+echo '${app}' | base64 -d >/opt/stats/stats.py
+cat >/etc/systemd/system/stats.service <<'UNIT'
+[Unit]
+Description=Stats server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=TABLE_NAME=${table} AWS_DEFAULT_REGION=${region} AWS_STS_REGIONAL_ENDPOINTS=regional HOME=/tmp
+ExecStart=/usr/bin/python3 /opt/stats/stats.py
+Restart=always
+RestartSec=2
+DynamicUser=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now stats
