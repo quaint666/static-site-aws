@@ -60,6 +60,11 @@ until [[ $ALERT_EMAIL == *@*.* ]]; do
 done
 export TF_VAR_alert_email=$ALERT_EMAIL
 
+# The hourly check needs the production site's address.
+site=$(aws cloudfront list-distributions --query "DistributionList.Items[?Comment=='resume-production'].DomainName" --output text)
+[[ $site == *.cloudfront.net ]] || { echo "no production distribution yet: run the production workflow first" >&2; exit 1; }
+export TF_VAR_site_url="https://$site"
+
 terraform init -input=false \
   -backend-config="bucket=$TF_VAR_state_bucket" -backend-config="key=setup/terraform.tfstate" \
   -backend-config="region=$TF_VAR_region" -backend-config="use_lockfile=true"
@@ -113,5 +118,21 @@ for env in staging production; do
       test "$(aws cloudwatch describe-alarms --alarm-names "resume-$env-$alarm" --query 'length(MetricAlarms)' --output text)" = 1
   done
 done
+# The first run starts as soon as the canary exists and takes a minute or two.
+# shellcheck disable=SC2329  # run through check()
+last_run_passed() {
+  local state
+  for _ in {1..30}; do
+    state=$(aws synthetics get-canary-runs --name resume-production --max-results 1 --query 'CanaryRuns[0].Status.State' --output text)
+    [[ $state == PASSED ]] && return 0
+    [[ $state == FAILED ]] && return 1
+    sleep 10
+  done
+  return 1
+}
+check "the hourly check has run and passed" last_run_passed
+check "alarm resume-production-down exists" \
+  test "$(aws cloudwatch describe-alarms --alarm-names resume-production-down --query 'length(MetricAlarms)' --output text)" = 1
+check "dashboard resume-production exists" aws cloudwatch get-dashboard --dashboard-name resume-production
 check "a second plan changes nothing" terraform plan -input=false -detailed-exitcode
 exit "$failed"
