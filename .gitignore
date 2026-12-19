@@ -1,0 +1,6 @@
+__pycache__/
+site/config.js
+.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
