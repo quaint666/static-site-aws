@@ -372,6 +372,23 @@ resource "aws_cloudwatch_metric_alarm" "servers" {
   depends_on          = [aws_autoscaling_group.server] # created once the servers are healthy
 }
 
+# What visitors receive. A short total outage left no healthy-count reading at all, so all-down stayed quiet.
+resource "aws_cloudwatch_metric_alarm" "errors" {
+  alarm_name          = "${local.name}-visitors-getting-errors"
+  alarm_description   = "The load balancer itself answered with a 5xx: no server could take the request"
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "HTTPCode_ELB_5XX_Count"
+  dimensions          = { LoadBalancer = aws_lb.main.arn_suffix }
+  statistic           = "Sum"
+  period              = 60
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching" # no errors means no data
+  alarm_actions       = [data.aws_sns_topic.alerts.arn]
+  ok_actions          = [data.aws_sns_topic.alerts.arn]
+}
+
 output "url" {
   value = "http://${aws_lb.main.dns_name}"
 }
