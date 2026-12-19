@@ -37,6 +37,20 @@ if [[ $mode == --emergency ]]; then
 elif [[ -n $mode ]]; then
   echo "unknown option: $mode" >&2
   exit 1
+else
+  # CodeDeploy refuses to start while one of the group's alarms is on, and after a rollback they take minutes to clear.
+  give_up=$((SECONDS + ${ALARM_WAIT:-900}))
+  while :; do
+    firing=$(aws cloudwatch describe-alarms --alarm-names "resume-$env-errors" "resume-$env-server-errors" "resume-$env-slow" \
+      --state-value ALARM --query 'MetricAlarms[].AlarmName' --output text)
+    [[ -z $firing ]] && break
+    if ((SECONDS >= give_up)); then
+      echo "still firing: $firing. If the live version is the broken one, run again with the emergency box." >&2
+      exit 1
+    fi
+    echo "waiting for alarms to clear: $firing"
+    sleep "${PROBE_PAUSE:-20}"
+  done
 fi
 
 if ! id=$(aws deploy create-deployment --application-name resume --deployment-group-name "$group" \

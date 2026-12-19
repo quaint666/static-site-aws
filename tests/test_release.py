@@ -21,6 +21,8 @@ case "$1 $2" in
   "deploy create-deployment")
     if [[ -e $FAKE/refuse ]]; then echo "DeploymentLimitExceededException" >&2; exit 254; fi
     echo d-TEST ;;
+  "cloudwatch describe-alarms")
+    head -n1 "$FAKE/alarms" 2>/dev/null || true; if [[ -e $FAKE/alarms ]] && (($(wc -l <"$FAKE/alarms") > 1)); then sed -i 1d "$FAKE/alarms"; fi ;;
   "deploy list-deployments") cat "$FAKE/running" 2>/dev/null || true ;;
   "deploy get-deployment")
     if [[ $* == *errorInformation* ]]; then echo "ALARM_ACTIVE resume-staging-errors"; exit; fi
@@ -81,6 +83,32 @@ class ShiftTest(FakeCloud):
         self.assertTrue(probes)
         self.assertIn("x-probe: 1", probes[0])
         self.assertIn("https://api.example/visit", probes[0])
+
+    def test_waits_for_the_alarms_to_clear_before_starting(self):
+        self.put("alarms", "resume-staging-errors\nresume-staging-errors\n\n")
+        result = self.shift("4")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls("aws ")
+        asked = [i for i, c in enumerate(calls) if c.startswith("aws cloudwatch describe-alarms")]
+        create = next(i for i, c in enumerate(calls) if c.startswith("aws deploy create-deployment"))
+        self.assertEqual(len([i for i in asked if i < create]), 3)
+        for name in ("errors", "server-errors", "slow"):
+            self.assertIn(f"resume-staging-{name}", calls[asked[0]])
+
+    def test_gives_up_when_the_alarms_stay_on(self):
+        self.put("alarms", "resume-staging-errors\n")
+        self.env["ALARM_WAIT"] = "1"
+        result = self.shift("4")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("resume-staging-errors", result.stderr)
+        self.assertIn("emergency", result.stderr)
+        self.assertEqual(self.calls("aws deploy create-deployment"), [])
+
+    def test_emergency_does_not_wait_for_alarms(self):
+        self.put("alarms", "resume-staging-errors\n")
+        result = self.shift("4", "--emergency")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("aws cloudwatch"), [])
 
     def test_a_rollback_fails_the_run_and_says_why(self):
         result = self.shift("4", statuses="InProgress\nStopped\n")
