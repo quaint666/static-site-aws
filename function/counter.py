@@ -15,7 +15,7 @@ def get_table():
 def handler(event, context):
     build = os.environ["BUILD_ID"]
     result = get_table().update_item(
-        Key={"id": "resume"},
+        Key={"pk": "resume"},
         UpdateExpression="ADD visits :one",
         ExpressionAttributeValues={":one": 1},
         ReturnValues="UPDATED_NEW",
