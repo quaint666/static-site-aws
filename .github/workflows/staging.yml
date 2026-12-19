@@ -5,6 +5,13 @@ on:
   push:
     branches: [main]
     paths-ignore: ["**.md", "setup/**"]
+  # By hand, to get staging out of a broken live version (its errors would roll the fix back).
+  workflow_dispatch:
+    inputs:
+      emergency:
+        description: All at once, alarms ignored
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,7 +53,12 @@ jobs:
         run: scripts/build.sh
 
       - name: Deploy to staging and test it
-        run: scripts/deploy.sh staging "$(git rev-parse --short=12 HEAD)"
+        env:
+          EMERGENCY: ${{ inputs.emergency }}
+        run: |
+          options=()
+          [[ $EMERGENCY == true ]] && options=(--emergency)
+          scripts/deploy.sh staging "$(git rev-parse --short=12 HEAD)" "${options[@]}"
 
       - name: Mark this commit as passed
         run: |

@@ -89,9 +89,13 @@ data "aws_iam_policy_document" "deploy" {
   }
   # Start a release in its own deployment group and watch it. It cannot change the group or its alarms.
   statement {
-    sid       = "ReleaseThroughItsGroup"
-    actions   = ["codedeploy:CreateDeployment", "codedeploy:GetDeployment", "codedeploy:ListDeployments"]
-    resources = ["arn:aws:codedeploy:${var.region}:${local.account}:deploymentgroup:resume/resume-${each.key}"]
+    sid = "ReleaseThroughItsGroup"
+    actions = [
+      "codedeploy:CreateDeployment", "codedeploy:GetDeployment", "codedeploy:ListDeployments", "codedeploy:StopDeployment",
+    ]
+    resources = [for group in ["resume-${each.key}", "resume-${each.key}-emergency"] :
+      "arn:aws:codedeploy:${var.region}:${local.account}:deploymentgroup:resume/${group}"
+    ]
   }
   statement {
     sid       = "ReleaseRevisions"

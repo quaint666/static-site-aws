@@ -3,8 +3,10 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -19,7 +21,7 @@ case "$1 $2" in
   "deploy create-deployment")
     if [[ -e $FAKE/refuse ]]; then echo "DeploymentLimitExceededException" >&2; exit 254; fi
     echo d-TEST ;;
-  "deploy list-deployments") echo d-OTHER ;;
+  "deploy list-deployments") cat "$FAKE/running" 2>/dev/null || true ;;
   "deploy get-deployment")
     if [[ $* == *errorInformation* ]]; then echo "ALARM_ACTIVE resume-staging-errors"; exit; fi
     head -n1 "$FAKE/statuses"; if (($(wc -l <"$FAKE/statuses") > 1)); then sed -i 1d "$FAKE/statuses"; fi ;;
@@ -88,15 +90,41 @@ class ShiftTest(FakeCloud):
 
     def test_a_deployment_already_running_is_named(self):
         self.put("refuse", "")
+        self.put("running", "d-OTHER\n")
         result = self.shift("4")
         self.assertEqual(result.returncode, 1)
         self.assertIn("d-OTHER", result.stderr)
 
-    def test_emergency_is_all_at_once_with_alarms_off(self):
+    def test_emergency_uses_the_group_without_alarms(self):
         result = self.shift("4", "--emergency")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("CodeDeployDefault.LambdaAllAtOnce", self.created())
-        self.assertIn("--override-alarm-configuration enabled=false", self.created())
+        self.assertIn("--deployment-group-name resume-staging-emergency", self.created())
+        self.assertNotIn("override-alarm", self.created())  # that would need the right to change the group
+        self.assertEqual(self.calls("aws deploy stop-deployment"), [])
+
+    def test_emergency_stops_a_running_canary_first(self):
+        self.put("running", "d-OTHER\n")
+        result = self.shift("4", "--emergency")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls("aws deploy")
+        stop = next(i for i, c in enumerate(calls) if c.startswith("aws deploy stop-deployment --deployment-id d-OTHER"))
+        create = next(i for i, c in enumerate(calls) if c.startswith("aws deploy create-deployment"))
+        self.assertLess(stop, create)
+
+    def test_a_cancelled_run_stops_its_deployment(self):
+        self.put("live", "3\n")
+        self.put("statuses", "InProgress\n")
+        self.env["PROBE_PAUSE"] = "0.05"
+        run = subprocess.Popen([ROOT / "scripts" / "shift.sh", "staging", "4"], env=self.env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(run.kill)
+        deadline = time.monotonic() + 20
+        while not self.calls("curl") and time.monotonic() < deadline:
+            time.sleep(0.05)
+        os.killpg(run.pid, signal.SIGINT)  # what cancelling a GitHub run sends
+        self.assertNotEqual(run.wait(timeout=20), 0)
+        (stop,) = self.calls("aws deploy stop-deployment")
+        self.assertIn("d-TEST --auto-rollback-enabled", stop)
 
 
 class LivePageTest(FakeCloud):

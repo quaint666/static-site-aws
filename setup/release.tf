@@ -99,6 +99,28 @@ resource "aws_iam_role_policy" "codedeploy" {
   policy = data.aws_iam_policy_document.codedeploy.json
 }
 
+# For getting out of a broken live version: its errors would fire the alarms and roll back the very fix. A group of
+# its own, so the pipeline needs no right to change either one.
+resource "aws_codedeploy_deployment_group" "emergency" {
+  for_each               = local.envs
+  app_name               = aws_codedeploy_app.resume.name
+  deployment_group_name  = "resume-${each.key}-emergency"
+  service_role_arn       = aws_iam_role.codedeploy.arn
+  deployment_config_name = "CodeDeployDefault.LambdaAllAtOnce"
+
+  deployment_style {
+    deployment_option = "WITH_TRAFFIC_CONTROL"
+    deployment_type   = "BLUE_GREEN"
+  }
+
+  auto_rollback_configuration {
+    enabled = true
+    events  = ["DEPLOYMENT_FAILURE"]
+  }
+
+  depends_on = [aws_iam_role_policy.codedeploy]
+}
+
 resource "aws_codedeploy_deployment_group" "counter" {
   for_each               = local.envs
   app_name               = aws_codedeploy_app.resume.name

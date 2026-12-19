@@ -134,12 +134,12 @@ resource "aws_apigatewayv2_stage" "default" {
 }
 
 resource "aws_lambda_permission" "api" {
-  statement_id  = "from-its-api"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.counter.function_name
-  qualifier     = aws_lambda_alias.live.name
-  principal     = "apigateway.amazonaws.com"
-  source_arn    = "arn:aws:execute-api:${var.region}:${local.account}:${var.api_id}/*/*/visit"
+  statement_id_prefix = "from-its-api-"
+  action              = "lambda:InvokeFunction"
+  function_name       = aws_lambda_function.counter.function_name
+  qualifier           = aws_lambda_alias.live.name
+  principal           = "apigateway.amazonaws.com"
+  source_arn          = "arn:aws:execute-api:${var.region}:${local.account}:${var.api_id}/*/*/visit"
 
   lifecycle {
     create_before_destroy = true

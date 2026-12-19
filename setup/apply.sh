@@ -105,7 +105,9 @@ confirmed() {
 }
 check "the alert email is confirmed" confirmed
 for env in staging production; do
-  check "deployment group resume-$env exists" aws deploy get-deployment-group --application-name resume --deployment-group-name "resume-$env"
+  for group in "resume-$env" "resume-$env-emergency"; do
+    check "deployment group $group exists" aws deploy get-deployment-group --application-name resume --deployment-group-name "$group"
+  done
   for alarm in errors server-errors slow; do
     check "alarm resume-$env-$alarm exists" \
       test "$(aws cloudwatch describe-alarms --alarm-names "resume-$env-$alarm" --query 'length(MetricAlarms)' --output text)" = 1
