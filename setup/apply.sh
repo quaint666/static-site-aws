@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# One-time AWS and GitHub setup for resume-aws. Safe to run again. You are asked before anything is changed.
+# One-time AWS and GitHub setup for static-site-aws. Safe to run again. You are asked before anything is changed.
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO" >&2' ERR
 
-repo=quaint666/resume-aws
+repo=quaint666/static-site-aws
 export AWS_PROFILE=${AWS_PROFILE:-quaint-admin} AWS_PAGER=""
 export TF_VAR_region=ap-southeast-1
 cd "$(dirname "$(readlink -f "$0")")"

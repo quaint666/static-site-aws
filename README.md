@@ -1,4 +1,4 @@
-# resume-aws
+# static-site-aws
 
 A résumé page with a visitor counter on AWS, released from GitHub Actions: staging on merge, production by hand.
 
