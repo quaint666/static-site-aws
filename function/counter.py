@@ -6,6 +6,7 @@ A request with the header "x-probe: 1" (release traffic, the hourly check) adds 
 import functools
 import json
 import os
+import random
 import time
 
 
@@ -20,6 +21,9 @@ def handler(event, context):
     build = os.environ["BUILD_ID"]
     started = time.perf_counter()
     probe = (event.get("headers") or {}).get("x-probe") == "1"  # API Gateway lowercases header names
+    # DELIBERATE BREAK, to prove the rollback: one request in five fails, only inside Lambda, so the tests pass.
+    if "AWS_LAMBDA_FUNCTION_NAME" in os.environ and random.random() < 0.2:
+        raise RuntimeError("deliberate failure, one in five")
     result = get_table().update_item(
         Key={"id": "resume"},
         UpdateExpression="ADD visits :n",
