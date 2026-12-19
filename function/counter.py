@@ -14,6 +14,7 @@ def get_table():
 
 def handler(event, context):
     build = os.environ["BUILD_ID"]
+    get_table().get_item(Key={"id": "resume"})  # deliberate break: the function's role may only update
     result = get_table().update_item(
         Key={"id": "resume"},
         UpdateExpression="ADD visits :one",
