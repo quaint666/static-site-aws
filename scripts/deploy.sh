@@ -14,21 +14,34 @@ aws s3 cp --only-show-errors "s3://resume-packages-$account/releases/$build/site
 mkdir "$work/site"
 tar -C "$work/site" -xzf "$work/site.tar.gz"
 
+bucket="resume-$env-site-$account"
+api_url="https://$TF_VAR_api_id.execute-api.$AWS_REGION.amazonaws.com"
+printf 'window.CONFIG = { apiUrl: "%s", build: "%s" };\n' "$api_url" "$build" >"$work/config.js"
+
+# Each release gets its own folder; CloudFront's origin_path says which one is live.
+upload() {
+  aws s3 cp --only-show-errors --recursive --exclude config.js "$work/site" "s3://$bucket/$build/"
+  aws s3 cp --only-show-errors --cache-control no-cache --content-type text/javascript "$work/config.js" "s3://$bucket/$build/config.js"
+}
+
+# Fill the folder before CloudFront is pointed at it. A new environment has no bucket until the first apply.
+uploaded=false
+if aws s3api head-bucket --bucket "$bucket" >/dev/null 2>&1; then
+  upload
+  uploaded=true
+fi
+
 terraform -chdir=app plan -input=false -out="$work/plan"
 if [[ -t 0 ]]; then
   read -r -p "Apply the plan above to $env? [y/N] " answer
-  [[ $answer == y ]] || { echo "stopped, nothing changed"; exit 1; }
+  [[ $answer == y ]] || { echo "stopped, the live site is unchanged"; exit 1; }
 fi
 terraform -chdir=app apply -input=false "$work/plan"
+[[ $uploaded == true ]] || upload
 
-bucket=$(terraform -chdir=app output -raw site_bucket)
 distribution=$(terraform -chdir=app output -raw distribution_id)
 site_url=$(terraform -chdir=app output -raw site_url)
-api_url=$(terraform -chdir=app output -raw api_url)
 
-aws s3 sync --only-show-errors --delete --exclude config.js "$work/site" "s3://$bucket"
-printf 'window.CONFIG = { apiUrl: "%s" };\n' "$api_url" >"$work/config.js"
-aws s3 cp --only-show-errors --cache-control no-cache --content-type text/javascript "$work/config.js" "s3://$bucket/config.js"
 invalidation=$(aws cloudfront create-invalidation --distribution-id "$distribution" --paths '/*' --query Invalidation.Id --output text)
 aws cloudfront wait invalidation-completed --distribution-id "$distribution" --id "$invalidation"
 
