@@ -77,8 +77,8 @@ resource "aws_lambda_function" "counter" {
   handler       = "counter.handler"
   s3_bucket     = "resume-packages-${local.account}"
   s3_key        = "releases/${var.build_id}/function.zip"
-  memory_size   = 128
-  timeout       = 5
+  memory_size   = 512 # CPU grows with memory; at 128 the first request took 5 seconds and timed out
+  timeout       = 10
 
   environment {
     variables = {

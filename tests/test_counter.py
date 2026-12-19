@@ -51,5 +51,16 @@ class HandlerTest(unittest.TestCase):
             counter.handler({}, None)
 
 
+class TableTest(unittest.TestCase):
+    def test_client_is_made_once_per_sandbox(self):
+        boto3 = mock.MagicMock()
+        counter.get_table.cache_clear()
+        self.addCleanup(counter.get_table.cache_clear)
+        with mock.patch.dict(sys.modules, {"boto3": boto3}), mock.patch.dict(os.environ, {"TABLE_NAME": "t"}):
+            counter.get_table()
+            counter.get_table()
+        boto3.resource.assert_called_once_with("dynamodb")
+
+
 if __name__ == "__main__":
     unittest.main()

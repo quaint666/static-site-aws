@@ -11,13 +11,15 @@ check() {
   if "${@:2}"; then echo "PASS $1"; else echo "FAIL $1"; failed=1; fi
 }
 get() { curl -fsS --retry 5 --retry-all-errors --max-time 15 "$@"; }
+post() { curl -fsS --max-time 15 -X POST "$@"; }
 
 page_is_served() { get "$site/" | grep -q 'id="count"'; }
 config_points_here() { get "$site/config.js" | grep -qF "\"$api\""; }
 missing_page_is_404() { [[ $(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$site/no-such-page") == 404 ]]; }
 counter_counts_and_is_this_build() {
   local first second
-  first=$(get -X POST "$api/visit") && second=$(get -X POST "$api/visit") || return 1
+  # No retries here: an error on the first request is what a visitor would get.
+  first=$(post "$api/visit") && second=$(post "$api/visit") || return 1
   [[ $(jq -r .build <<<"$second") == "$build" ]] &&
     (($(jq -r .count <<<"$second") > $(jq -r .count <<<"$first")))
 }

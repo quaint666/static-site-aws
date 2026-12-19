@@ -1,9 +1,11 @@
 """Visitor counter: add one to the stored number and return it, with the build that answered."""
 
+import functools
 import json
 import os
 
 
+@functools.lru_cache(maxsize=None)  # building the client is slow; keep it while the sandbox lives
 def get_table():
     import boto3  # part of the Lambda runtime; imported here so the tests need no AWS library
 
