@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# One-time AWS and GitHub setup for resume-aws. Safe to run again. You are asked before anything is changed.
+set -euo pipefail
+trap 'echo "FAILED at line $LINENO" >&2' ERR
+
+repo=quaint666/resume-aws
+export AWS_PROFILE=${AWS_PROFILE:-quaint-admin} AWS_PAGER=""
+export TF_VAR_region=ap-southeast-1
+cd "$(dirname "$(readlink -f "$0")")"
+plan=$(mktemp)
+trap 'rm -f "$plan"' EXIT
+
+confirm() {
+  local answer
+  read -r -p "$1 [y/N] " answer
+  [[ $answer == y ]] || { echo "stopped, nothing further changed"; exit 1; }
+}
+
+for tool in aws gh terraform; do
+  command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 1; }
+done
+if ! account=$(aws sts get-caller-identity --query Account --output text); then
+  echo "run: aws sso login --profile $AWS_PROFILE" >&2
+  exit 1
+fi
+gh auth status >/dev/null
+
+if ! gh repo view "$repo" >/dev/null 2>&1; then
+  confirm "Create the PUBLIC GitHub repo $repo (empty, nothing is pushed)?"
+  gh repo create "$repo" --public
+fi
+
+export TF_VAR_state_bucket="resume-tfstate-$account"
+if ! aws s3api head-bucket --bucket "$TF_VAR_state_bucket" 2>/dev/null; then
+  confirm "Create the private state bucket $TF_VAR_state_bucket?"
+  aws s3api create-bucket --bucket "$TF_VAR_state_bucket" \
+    --create-bucket-configuration "LocationConstraint=$TF_VAR_region" >/dev/null
+  aws s3api put-bucket-versioning --bucket "$TF_VAR_state_bucket" --versioning-configuration Status=Enabled
+fi
+
+# GitHub says what its tokens will call this repo; newer repos carry numeric IDs in the name.
+TF_VAR_github_sub_prefix=$(gh api "repos/$repo/actions/oidc/customization/sub" --jq '.sub_claim_prefix // empty')
+if [[ -z $TF_VAR_github_sub_prefix ]]; then
+  echo "GitHub returned no subject prefix; paste this to Claude:" >&2
+  gh api "repos/$repo/actions/oidc/customization/sub" >&2
+  exit 1
+fi
+export TF_VAR_github_sub_prefix
+echo "OIDC subject prefix: $TF_VAR_github_sub_prefix"
+
+terraform init -input=false \
+  -backend-config="bucket=$TF_VAR_state_bucket" -backend-config="key=setup/terraform.tfstate" \
+  -backend-config="region=$TF_VAR_region" -backend-config="use_lockfile=true"
+terraform plan -input=false -out="$plan"
+confirm "Apply the plan above?"
+terraform apply -input=false "$plan"
+
+confirm "Create the GitHub environments (main branch only) and store the outputs as secrets?"
+for env in staging production; do
+  echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' |
+    gh api -X PUT "repos/$repo/environments/$env" --input - >/dev/null
+  if ! gh api "repos/$repo/environments/$env/deployment-branch-policies" --jq '.branch_policies[].name' | grep -qx main; then
+    gh api -X POST "repos/$repo/environments/$env/deployment-branch-policies" -f name=main >/dev/null
+  fi
+done
+# Secrets, not variables: these carry the account ID, and GitHub masks secrets in public logs.
+gh secret set AWS_ACCOUNT_ID -R "$repo" --body "$account"
+for env in pr staging production; do
+  gh secret set "AWS_ROLE_${env^^}" -R "$repo" --body "arn:aws:iam::$account:role/resume-github-$env"
+done
+gh variable set API_IDS -R "$repo" --body "$(terraform output -json api_ids | tr -d '\n')"
+gh variable set OAC_IDS -R "$repo" --body "$(terraform output -json oac_ids | tr -d '\n')"
+
+echo
+echo "== checks"
+failed=0
+check() {
+  if "${@:2}" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; failed=1; fi
+}
+for role in github-pr github-staging github-production staging-lambda production-lambda; do
+  check "role resume-$role exists" aws iam get-role --role-name "resume-$role"
+done
+check "packages bucket exists" aws s3api head-bucket --bucket "resume-packages-$account"
+for env in staging production; do
+  check "GitHub environment $env exists" gh api "repos/$repo/environments/$env"
+done
+check "a second plan changes nothing" terraform plan -input=false -detailed-exitcode
+exit "$failed"
