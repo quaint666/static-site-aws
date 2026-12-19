@@ -148,6 +148,7 @@ resource "aws_cloudfront_distribution" "site" {
   origin {
     origin_id                = "site"
     domain_name              = aws_s3_bucket.site.bucket_regional_domain_name
+    origin_path              = "/${var.build_id}" # which release is live
     origin_access_control_id = var.oac_id
   }
 
