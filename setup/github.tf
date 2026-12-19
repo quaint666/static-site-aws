@@ -98,6 +98,11 @@ data "aws_iam_policy_document" "deploy" {
     ]
   }
   statement {
+    sid       = "SeeAlarmsBeforeReleasing"
+    actions   = ["cloudwatch:DescribeAlarms"]
+    resources = ["*"] # read only; it does not take a single alarm
+  }
+  statement {
     sid       = "ReleaseRevisions"
     actions   = ["codedeploy:RegisterApplicationRevision", "codedeploy:GetApplicationRevision"]
     resources = ["arn:aws:codedeploy:${var.region}:${local.account}:application:resume"]
