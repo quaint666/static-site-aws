@@ -1,0 +1,65 @@
+# The production button, and the rollback: deploy a commit that passed staging. Nothing is rebuilt.
+name: production
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: The commit that passed staging (12 characters)
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  API_IDS: ${{ vars.API_IDS }}
+  OAC_IDS: ${{ vars.OAC_IDS }}
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check out that commit
+        env:
+          BUILD: ${{ inputs.build }}
+        run: |
+          [[ $BUILD =~ ^[0-9a-f]{12}$ ]] || { echo "::error::give the 12 characters of the commit"; exit 1; }
+          git merge-base --is-ancestor "$BUILD" origin/main || { echo "::error::$BUILD is not on main"; exit 1; }
+          git checkout --quiet "$BUILD"
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+
+      - name: Read the shared settings
+        run: |
+          cat config.env >> "$GITHUB_ENV"
+          echo "TERRAFORM_VERSION=$(cat .terraform-version)" >> "$GITHUB_ENV"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false # the scripts read terraform's output
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_PRODUCTION }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true # the logs of a public repo are public
+
+      - name: Refuse a commit that did not pass staging
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          aws s3api head-object --bucket "resume-packages-$account" --key "passed/$BUILD" >/dev/null ||
+            { echo "::error::$BUILD never passed staging"; exit 1; }
+
+      - name: Deploy to production and test it
+        run: scripts/deploy.sh production "$BUILD"

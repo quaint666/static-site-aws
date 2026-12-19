@@ -5,8 +5,10 @@ trap 'echo "FAILED at line $LINENO" >&2' ERR
 
 repo=quaint666/static-site-aws
 export AWS_PROFILE=${AWS_PROFILE:-quaint-admin} AWS_PAGER=""
-export TF_VAR_region=ap-southeast-1
 cd "$(dirname "$(readlink -f "$0")")"
+# shellcheck source=/dev/null
+source ../config.env
+export TF_VAR_region=$AWS_REGION
 plan=$(mktemp)
 trap 'rm -f "$plan"' EXIT
 

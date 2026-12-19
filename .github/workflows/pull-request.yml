@@ -1,0 +1,50 @@
+# A pull request: run the tests and show what merging would change. Nothing is written to AWS.
+name: pull request
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  id-token: write # to log in to AWS
+
+env:
+  API_IDS: ${{ vars.API_IDS }}
+  OAC_IDS: ${{ vars.OAC_IDS }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Tests
+        run: python3 -m unittest discover -s tests
+
+      # A fork gets no login token, so it gets the tests only.
+      - name: Read the shared settings
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          cat config.env >> "$GITHUB_ENV"
+          echo "TERRAFORM_VERSION=$(cat .terraform-version)" >> "$GITHUB_ENV"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false # the scripts read terraform's output
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_PR }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true # the logs of a public repo are public
+
+      - name: Plan staging and production
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          build=$(git rev-parse --short=12 HEAD)
+          scripts/plan.sh staging "$build"
+          scripts/plan.sh production "$build"

@@ -1,0 +1,56 @@
+# A merge to main: package the commit once, deploy it to staging, and mark it as passed if staging works.
+name: staging
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "setup/**"]
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  API_IDS: ${{ vars.API_IDS }}
+  OAC_IDS: ${{ vars.OAC_IDS }}
+
+concurrency:
+  group: staging
+  cancel-in-progress: false # never stop a half-done apply
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the shared settings
+        run: |
+          cat config.env >> "$GITHUB_ENV"
+          echo "TERRAFORM_VERSION=$(cat .terraform-version)" >> "$GITHUB_ENV"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false # the scripts read terraform's output
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_STAGING }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true # the logs of a public repo are public
+
+      - name: Store the package
+        run: scripts/build.sh
+
+      - name: Deploy to staging and test it
+        run: scripts/deploy.sh staging "$(git rev-parse --short=12 HEAD)"
+
+      - name: Mark this commit as passed
+        run: |
+          build=$(git rev-parse --short=12 HEAD)
+          account=$(aws sts get-caller-identity --query Account --output text)
+          echo "$GITHUB_RUN_ID" | aws s3 cp --only-show-errors - "s3://resume-packages-$account/passed/$build"
+          echo "passed: \`$build\` (give this to the production workflow)" >> "$GITHUB_STEP_SUMMARY"
