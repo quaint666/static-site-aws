@@ -32,6 +32,11 @@ variable "build_id" {
   type        = string
 }
 
+variable "page_build_id" {
+  description = "The release folder CloudFront serves. Stays on the old one while the counter is shifted."
+  type        = string
+}
+
 variable "api_id" {
   description = "The empty HTTP API made by setup/."
   type        = string
@@ -79,6 +84,7 @@ resource "aws_lambda_function" "counter" {
   s3_key        = "releases/${var.build_id}/function.zip"
   memory_size   = 512 # CPU grows with memory; at 128 the first request took 5 seconds and timed out
   timeout       = 10
+  publish       = true # each change is a numbered version that CodeDeploy can shift to
 
   environment {
     variables = {
@@ -88,11 +94,23 @@ resource "aws_lambda_function" "counter" {
   }
 }
 
+# What the API calls. CodeDeploy moves it between versions (scripts/shift.sh), so Terraform only creates it.
+resource "aws_lambda_alias" "live" {
+  name             = "live"
+  function_name    = aws_lambda_function.counter.function_name
+  function_version = aws_lambda_function.counter.version
+
+  lifecycle {
+    ignore_changes = [function_version, routing_config]
+  }
+}
+
 resource "aws_apigatewayv2_integration" "counter" {
   api_id                 = var.api_id
   integration_type       = "AWS_PROXY"
-  integration_uri        = aws_lambda_function.counter.invoke_arn
+  integration_uri        = aws_lambda_alias.live.invoke_arn
   payload_format_version = "2.0"
+  depends_on             = [aws_lambda_permission.api] # allowed to call the alias before it is pointed at it
 }
 
 resource "aws_apigatewayv2_route" "visit" {
@@ -116,11 +134,16 @@ resource "aws_apigatewayv2_stage" "default" {
 }
 
 resource "aws_lambda_permission" "api" {
-  statement_id  = "from-its-api"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.counter.function_name
-  principal     = "apigateway.amazonaws.com"
-  source_arn    = "arn:aws:execute-api:${var.region}:${local.account}:${var.api_id}/*/*/visit"
+  statement_id_prefix = "from-its-api-"
+  action              = "lambda:InvokeFunction"
+  function_name       = aws_lambda_function.counter.function_name
+  qualifier           = aws_lambda_alias.live.name
+  principal           = "apigateway.amazonaws.com"
+  source_arn          = "arn:aws:execute-api:${var.region}:${local.account}:${var.api_id}/*/*/visit"
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # ---- The page: a private bucket that only this environment's distribution can read ----
@@ -148,7 +171,7 @@ resource "aws_cloudfront_distribution" "site" {
   origin {
     origin_id                = "site"
     domain_name              = aws_s3_bucket.site.bucket_regional_domain_name
-    origin_path              = "/${var.build_id}" # which release is live
+    origin_path              = "/${var.page_build_id}" # which release is live
     origin_access_control_id = var.oac_id
   }
 
@@ -210,6 +233,10 @@ output "api_url" {
 
 output "site_bucket" {
   value = aws_s3_bucket.site.id
+}
+
+output "counter_version" {
+  value = aws_lambda_function.counter.version
 }
 
 output "distribution_id" {

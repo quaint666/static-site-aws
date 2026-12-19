@@ -7,6 +7,10 @@ on:
       build:
         description: The commit that passed staging (12 characters)
         required: true
+      emergency:
+        description: All at once, alarms ignored (to fix a broken production)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +41,8 @@ jobs:
           [[ $BUILD =~ ^[0-9a-f]{12}$ ]] || { echo "::error::give the 12 characters of the commit"; exit 1; }
           git merge-base --is-ancestor "$BUILD" origin/main || { echo "::error::$BUILD is not on main"; exit 1; }
           git checkout --quiet "$BUILD"
+          # An older deploy script would remove the alias that releases now depend on.
+          [[ -f scripts/shift.sh ]] || { echo "::error::$BUILD is from before gradual releases"; exit 1; }
           echo "BUILD=$BUILD" >> "$GITHUB_ENV"
 
       - name: Read the shared settings
@@ -62,4 +68,9 @@ jobs:
             { echo "::error::$BUILD never passed staging"; exit 1; }
 
       - name: Deploy to production and test it
-        run: scripts/deploy.sh production "$BUILD"
+        env:
+          EMERGENCY: ${{ inputs.emergency }}
+        run: |
+          options=()
+          [[ $EMERGENCY == true ]] && options=(--emergency)
+          scripts/deploy.sh production "$BUILD" "${options[@]}"

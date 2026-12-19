@@ -19,7 +19,7 @@ class FakeTable:
 
     def update_item(self, **kwargs):
         self.calls.append(kwargs)
-        self.visits += 1
+        self.visits += int(kwargs["ExpressionAttributeValues"][":n"])
         return {"Attributes": {"visits": Decimal(self.visits)}}
 
 
@@ -33,8 +33,10 @@ class HandlerTest(unittest.TestCase):
         table.start()
         self.addCleanup(table.stop)
 
-    def call(self):
-        response = counter.handler({}, None)
+    def call(self, event=None):
+        with mock.patch("builtins.print") as printed:
+            response = counter.handler(event or {}, None)
+        self.logged = [json.loads(c.args[0]) for c in printed.call_args_list]
         return response["statusCode"], json.loads(response["body"])
 
     def test_counts_each_visit(self):
@@ -43,7 +45,24 @@ class HandlerTest(unittest.TestCase):
 
     def test_increment_is_atomic(self):
         self.call()
-        self.assertEqual(self.table.calls[0]["UpdateExpression"], "ADD visits :one")
+        self.assertEqual(self.table.calls[0]["UpdateExpression"], "ADD visits :n")
+
+    def test_a_probe_reads_the_count_without_adding_to_it(self):
+        self.call()
+        probe = {"headers": {"x-probe": "1"}}
+        self.assertEqual(self.call(probe), (200, {"count": 1, "build": "abc123"}))
+        self.assertEqual(self.call(probe), (200, {"count": 1, "build": "abc123"}))
+
+    def test_only_the_probe_header_stops_the_count(self):
+        for event in ({"headers": None}, {"headers": {"x-probe": "0"}}, {"headers": {"accept": "*/*"}}):
+            self.call(event)
+        self.assertEqual(self.table.visits, 3)
+
+    def test_each_request_logs_one_line(self):
+        self.call({"headers": {"x-probe": "1"}})
+        (line,) = self.logged
+        self.assertEqual((line["build"], line["probe"]), ("abc123", True))
+        self.assertIsInstance(line["ms"], float)
 
     def test_missing_build_id_fails_loudly(self):
         del os.environ["BUILD_ID"]
