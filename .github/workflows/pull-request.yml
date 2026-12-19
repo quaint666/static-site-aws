@@ -16,11 +16,26 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.2@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+        ports: ["8000:8000"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Tests
         run: python3 -m unittest discover -s tests
+
+      - name: The function against DynamoDB Local
+        env:
+          AWS_ENDPOINT_URL_DYNAMODB: http://localhost:8000
+          AWS_ACCESS_KEY_ID: local # DynamoDB Local accepts anything
+          AWS_SECRET_ACCESS_KEY: local
+          AWS_DEFAULT_REGION: local
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r integration/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s integration -v
 
       # A fork gets no login token, so it gets the tests only.
       - name: Read the shared settings
