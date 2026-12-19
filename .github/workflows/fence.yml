@@ -1,0 +1,35 @@
+# By hand only: take the staging role and try to reach production. Green means every attempt was refused.
+name: fence
+
+on:
+  workflow_dispatch:
+    inputs:
+      distribution:
+        description: Production CloudFront distribution ID
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  staging-cannot-reach-production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the shared settings
+        run: cat config.env >> "$GITHUB_ENV"
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_STAGING }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Try production with the staging role
+        env:
+          DISTRIBUTION: ${{ inputs.distribution }}
+        run: scripts/fence.sh "$DISTRIBUTION"
