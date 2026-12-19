@@ -17,9 +17,6 @@ class FakeTable:
         self.visits = 0
         self.calls = []
 
-    def get_item(self, **kwargs):
-        return {}
-
     def update_item(self, **kwargs):
         self.calls.append(kwargs)
         self.visits += 1
