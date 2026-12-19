@@ -85,7 +85,25 @@ data "aws_iam_policy_document" "deploy" {
   statement {
     sid       = "Function"
     actions   = ["lambda:*"]
-    resources = [local.lambda_arn[each.key]]
+    resources = [local.lambda_arn[each.key], "${local.lambda_arn[each.key]}:*"] # ":*" is its versions and aliases
+  }
+  # Start a release in its own deployment group and watch it. It cannot change the group or its alarms.
+  statement {
+    sid       = "ReleaseThroughItsGroup"
+    actions   = ["codedeploy:CreateDeployment", "codedeploy:GetDeployment", "codedeploy:ListDeployments"]
+    resources = ["arn:aws:codedeploy:${var.region}:${local.account}:deploymentgroup:resume/resume-${each.key}"]
+  }
+  statement {
+    sid       = "ReleaseRevisions"
+    actions   = ["codedeploy:RegisterApplicationRevision", "codedeploy:GetApplicationRevision"]
+    resources = ["arn:aws:codedeploy:${var.region}:${local.account}:application:resume"]
+  }
+  statement {
+    sid     = "ReleaseStrategies"
+    actions = ["codedeploy:GetDeploymentConfig"]
+    resources = [for name in ["LambdaCanary10Percent5Minutes", "LambdaAllAtOnce"] :
+      "arn:aws:codedeploy:${var.region}:${local.account}:deploymentconfig:CodeDeployDefault.${name}"
+    ]
   }
   statement {
     sid       = "PassItsOwnRole"
@@ -186,7 +204,7 @@ data "aws_iam_policy_document" "plan" {
   }
   statement {
     actions   = ["lambda:Get*", "lambda:List*"]
-    resources = values(local.lambda_arn)
+    resources = flatten([for arn in values(local.lambda_arn) : [arn, "${arn}:*"]])
   }
   statement {
     actions   = ["dynamodb:Describe*", "dynamodb:List*"]

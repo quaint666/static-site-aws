@@ -50,6 +50,16 @@ fi
 export TF_VAR_github_sub_prefix
 echo "OIDC subject prefix: $TF_VAR_github_sub_prefix"
 
+# Production alarms are emailed here. Read from the existing subscription, else asked; never written to the repo.
+alerts_topic="arn:aws:sns:$AWS_REGION:$account:resume-alerts"
+if [[ -z ${ALERT_EMAIL:-} ]]; then
+  ALERT_EMAIL=$(aws sns list-subscriptions-by-topic --topic-arn "$alerts_topic" --query 'Subscriptions[0].Endpoint' --output text 2>/dev/null) || ALERT_EMAIL=""
+fi
+until [[ $ALERT_EMAIL == *@*.* ]]; do
+  read -r -p "Email address for production alarms: " ALERT_EMAIL
+done
+export TF_VAR_alert_email=$ALERT_EMAIL
+
 terraform init -input=false \
   -backend-config="bucket=$TF_VAR_state_bucket" -backend-config="key=setup/terraform.tfstate" \
   -backend-config="region=$TF_VAR_region" -backend-config="use_lockfile=true"
@@ -74,6 +84,9 @@ gh variable set API_IDS -R "$repo" --body "$(terraform output -json api_ids | tr
 gh variable set OAC_IDS -R "$repo" --body "$(terraform output -json oac_ids | tr -d '\n')"
 
 echo
+confirm "AWS has emailed a confirmation link (unless it was confirmed earlier). Clicked it?"
+
+echo
 echo "== checks"
 failed=0
 check() {
@@ -85,6 +98,18 @@ done
 check "packages bucket exists" aws s3api head-bucket --bucket "resume-packages-$account"
 for env in staging production; do
   check "GitHub environment $env exists" gh api "repos/$repo/environments/$env"
+done
+# shellcheck disable=SC2329  # run through check()
+confirmed() {
+  aws sns list-subscriptions-by-topic --topic-arn "$alerts_topic" --query 'Subscriptions[].SubscriptionArn' --output text | grep -q '^arn:'
+}
+check "the alert email is confirmed" confirmed
+for env in staging production; do
+  check "deployment group resume-$env exists" aws deploy get-deployment-group --application-name resume --deployment-group-name "resume-$env"
+  for alarm in errors server-errors slow; do
+    check "alarm resume-$env-$alarm exists" \
+      test "$(aws cloudwatch describe-alarms --alarm-names "resume-$env-$alarm" --query 'length(MetricAlarms)' --output text)" = 1
+  done
 done
 check "a second plan changes nothing" terraform plan -input=false -detailed-exitcode
 exit "$failed"
