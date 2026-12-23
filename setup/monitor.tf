@@ -91,7 +91,7 @@ resource "aws_synthetics_canary" "production" {
   zip_file             = data.archive_file.canary.output_path
   execution_role_arn   = aws_iam_role.canary.arn
   artifact_s3_location = "s3://${aws_s3_bucket.canary.id}/"
-  start_canary         = true
+  start_canary         = false # stopped 2026-12-23; set to true to watch production from outside again
   delete_lambda        = true
 
   success_retention_period = 14
